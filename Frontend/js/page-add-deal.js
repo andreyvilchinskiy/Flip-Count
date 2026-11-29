@@ -123,7 +123,7 @@ async function loadDynamicFields() {
 
             // Если это поле продажи (лот), делаем его зеленым и добавляем пояснение
             if (f.variable === 'SALE_PRICE_LOT') {
-                label.textContent = f.label; // Название придет с бэкенда (например, "Цена продажи (за 1 лот из 3 шт)")
+                label.textContent = f.label; // Название придет с бэкенда
                 label.style.color = '#34D399';
                 input.style.borderColor = '#34D399'; // Зеленая рамка
 

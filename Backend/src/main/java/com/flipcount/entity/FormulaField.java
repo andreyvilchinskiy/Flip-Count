@@ -17,7 +17,7 @@ public class FormulaField {
     @Column(nullable = false)
     private String label;
 
-    @Column(nullable = false, length = 5)
+    @Column(nullable = false, length = 20)
     private String variable;
 
     @Column(name = "display_order")

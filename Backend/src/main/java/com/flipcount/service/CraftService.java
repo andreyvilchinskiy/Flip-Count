@@ -154,7 +154,7 @@ public class CraftService {
 
             FormulaField saleField = new FormulaField();
             saleField.setLabel("Цена продажи (за 1 лот из " + lotSize + " шт)");
-            saleField.setVariable("S"); // Короткая переменная
+            saleField.setVariable("SALE_PRICE_LOT");
             saleField.setDisplayOrder(order++);
             saleField.setFormula(formula);
 
@@ -176,9 +176,9 @@ public class CraftService {
                 node.setShape(dto.getShape());
                 node.setPosX(dto.getPosX());
                 node.setPosY(dto.getPosY());
-                node.setItemPrice(dto.getItemPrice());
+                node.setItemPrice(dto.getItemPrice());       // СОХРАНЯЕМ ЦЕНУ СЫРЬЯ
                 node.setOutput(dto.getOutput() != null ? dto.getOutput() : 1);
-                node.setSalePrice(dto.getSalePrice());
+                node.setSalePrice(dto.getSalePrice());       // СОХРАНЯЕМ ЦЕНУ ПРОДАЖИ
                 node.setIsSalePoint(dto.getIsSalePoint() != null ? dto.getIsSalePoint() : false);
                 node.setCraft(craft);
 

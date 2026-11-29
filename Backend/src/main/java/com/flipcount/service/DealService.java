@@ -9,8 +9,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class DealService {
@@ -43,6 +45,16 @@ public class DealService {
                 : formulaService.getActive(email);
         if (formula == null) throw new IllegalArgumentException("Нет активной формулы");
 
+        // --- ОТЛАДКА CREATE ---
+        System.out.println("=== DEBUG CREATE ===");
+        System.out.println("Formula ID: " + formula.getId());
+        System.out.println("Formula Name: " + formula.getName());
+        System.out.println("Is Craft: " + formula.getIsCraft());
+        System.out.println("Craft ID: " + formula.getCraftId());
+        System.out.println("Values: " + req.getValues());
+        System.out.println("Multiplier: " + req.getMultiplier());
+        // ----------------------
+
         int multiplier = req.getMultiplier() != null && req.getMultiplier() > 0 ? req.getMultiplier() : 1;
 
         BigDecimal profit, buyPrice, sellPrice;
@@ -55,9 +67,24 @@ public class DealService {
             sellPrice = calc.sellPrice();
         } else {
             profit = calculateProfit(formula.getExpression(), req.getValues());
-            List<FormulaField> fields = formula.getFields();
-            buyPrice = fields.size() > 0 ? getValue(req.getValues(), fields.get(0).getVariable()) : BigDecimal.ZERO;
-            sellPrice = fields.size() > 1 ? getValue(req.getValues(), fields.get(1).getVariable()) : BigDecimal.ZERO;
+            List<FormulaField> fields = formula.getFields().stream()
+                    .sorted(Comparator.comparing(FormulaField::getDisplayOrder))
+                    .collect(Collectors.toList());
+
+            buyPrice = BigDecimal.ZERO;
+            sellPrice = BigDecimal.ZERO;
+
+            if (fields.size() >= 2) {
+                FormulaField buyField = fields.stream()
+                        .filter(f -> f.getLabel().toLowerCase().contains("покуп") || f.getVariable().equals("A"))
+                        .findFirst().orElse(fields.get(0));
+                FormulaField sellField = fields.stream()
+                        .filter(f -> f.getLabel().toLowerCase().contains("продаж") || f.getVariable().equals("B"))
+                        .findFirst().orElse(fields.get(1));
+
+                buyPrice = getValue(req.getValues(), buyField.getVariable());
+                sellPrice = getValue(req.getValues(), sellField.getVariable());
+            }
         }
 
         Deal deal = Deal.builder()
@@ -83,6 +110,15 @@ public class DealService {
 
         if (formula == null) return Map.of("profit", BigDecimal.ZERO);
 
+        // --- ОТЛАДКА PREVIEW ---
+        System.out.println("=== DEBUG PREVIEW ===");
+        System.out.println("Formula ID: " + formula.getId());
+        System.out.println("Is Craft: " + formula.getIsCraft());
+        System.out.println("Craft ID: " + formula.getCraftId());
+        System.out.println("Values: " + req.getValues());
+        System.out.println("Multiplier: " + req.getMultiplier());
+        // -----------------------
+
         int multiplier = req.getMultiplier() != null && req.getMultiplier() > 0 ? req.getMultiplier() : 1;
         BigDecimal profit;
 
@@ -95,67 +131,125 @@ public class DealService {
         return Map.of("profit", profit);
     }
 
+    /**
+     * Расчет крафта с поддержкой дробных лотов.
+     * Если произведено 3 шт, а лот = 2 шт, то это 1.5 лота.
+     * Выручка = 1.5 * цена_лота.
+     */
     public CraftCalculation calculateCraft(Craft craft, Map<String, BigDecimal> values, int multiplier) {
+        System.out.println("=== DEBUG calculateCraft ===");
+        System.out.println("Craft Name: " + craft.getName());
+        System.out.println("Multiplier: " + multiplier);
+
+        // 1. Затраты на сырье (умножаем на multiplier)
+        BigDecimal costPerCraft = calculateMaterialCosts(craft, values);
+        BigDecimal totalCost = costPerCraft.multiply(BigDecimal.valueOf(multiplier));
+
+        System.out.println("Cost per craft: " + costPerCraft);
+        System.out.println("Total cost: " + totalCost);
+
+        // Находим узел продажи
         CraftNode saleNode = craft.getNodes().stream()
                 .filter(n -> Boolean.TRUE.equals(n.getIsSalePoint()))
                 .findFirst().orElse(null);
 
-        BigDecimal costPerCraft = calculateMaterialCosts(craft, values);
-        BigDecimal totalCost = costPerCraft.multiply(BigDecimal.valueOf(multiplier));
-
-        if (saleNode == null || saleNode.getSalePrice() == null) {
+        if (saleNode == null) {
+            System.out.println("ERROR: Sale node not found!");
             return new CraftCalculation(totalCost.negate().setScale(2, RoundingMode.HALF_UP), totalCost.setScale(2, RoundingMode.HALF_UP), BigDecimal.ZERO);
         }
 
-        // Сколько единиц производится за 1 крафт
-        int unitsPerCraft = 1;
-        for (CraftEdge edge : craft.getEdges()) {
-            if (edge.getToNodeId().equals(saleNode.getId())) {
-                CraftNode producer = craft.getNodes().stream()
-                        .filter(n -> n.getId().equals(edge.getFromNodeId()))
-                        .findFirst().orElse(null);
-                if (producer != null && producer.getOutput() != null) {
-                    unitsPerCraft = producer.getOutput();
-                }
-                break;
-            }
+        // 2. Находим ребро, ведущее в узел продажи
+        CraftEdge saleEdge = craft.getEdges().stream()
+                .filter(e -> e.getToNodeId().equals(saleNode.getId()))
+                .findFirst().orElse(null);
+
+        if (saleEdge == null) {
+            System.out.println("ERROR: Sale edge not found!");
+            return new CraftCalculation(totalCost.negate().setScale(2, RoundingMode.HALF_UP), totalCost.setScale(2, RoundingMode.HALF_UP), BigDecimal.ZERO);
         }
 
+        // Сколько штук производится за 1 крафт (output производителя)
+        int unitsPerCraft = 1;
+        CraftNode producer = craft.getNodes().stream()
+                .filter(n -> n.getId().equals(saleEdge.getFromNodeId()))
+                .findFirst().orElse(null);
+        if (producer != null && producer.getOutput() != null) {
+            unitsPerCraft = producer.getOutput();
+        }
+
+        // Сколько штук в одном лоте (quantity ребра продажи)
+        int itemsInLot = saleEdge.getQuantity() != null ? saleEdge.getQuantity() : 1;
+
+        // Общее количество произведенного товара
         int totalProduced = multiplier * unitsPerCraft;
 
-        // Сколько штук в лоте
-        int itemsInLot = 1;
-        for (CraftEdge edge : craft.getEdges()) {
-            if (edge.getToNodeId().equals(saleNode.getId())) {
-                itemsInLot = edge.getQuantity();
-                break;
-            }
-        }
+        // Количество лотов (дробное, чтобы не терять остаток)
+        BigDecimal totalLots = BigDecimal.valueOf(totalProduced)
+                .divide(BigDecimal.valueOf(itemsInLot), 4, RoundingMode.HALF_UP);
 
-        // Количество целых лотов
-        int totalLots = totalProduced / itemsInLot;
-
-        // Цена берется из поля "S" (введенная пользователем) или из шаблона
-        BigDecimal pricePerLot = (values != null && values.get("S") != null)
-                ? values.get("S")
+        // Цена за лот (из поля SALE_PRICE_LOT или из узла)
+        BigDecimal pricePerLot = (values != null && values.get("SALE_PRICE_LOT") != null)
+                ? values.get("SALE_PRICE_LOT")
                 : saleNode.getSalePrice();
 
-        BigDecimal revenue = pricePerLot.multiply(BigDecimal.valueOf(totalLots));
+        if (pricePerLot == null) pricePerLot = BigDecimal.ZERO;
+
+        System.out.println("Units per craft: " + unitsPerCraft);
+        System.out.println("Items in lot: " + itemsInLot);
+        System.out.println("Total produced: " + totalProduced);
+        System.out.println("Total lots: " + totalLots);
+        System.out.println("Price per lot: " + pricePerLot);
+
+        // Выручка и прибыль
+        BigDecimal revenue = pricePerLot.multiply(totalLots).setScale(2, RoundingMode.HALF_UP);
         BigDecimal profit = revenue.subtract(totalCost).setScale(2, RoundingMode.HALF_UP);
 
-        return new CraftCalculation(profit, totalCost.setScale(2, RoundingMode.HALF_UP), revenue.setScale(2, RoundingMode.HALF_UP));
+        System.out.println("Revenue: " + revenue);
+        System.out.println("Profit: " + profit);
+
+        return new CraftCalculation(profit, totalCost.setScale(2, RoundingMode.HALF_UP), revenue);
     }
 
+    /**
+     * Считает стоимость базового сырья для 1 крафта.
+     * Берет только узлы без входящих связей (начало цепочки).
+     * Приоритет цен: сначала берем из введенных значений (values),
+     * если там 0 или пусто — берем из формулы (node.getItemPrice()).
+     */
     private BigDecimal calculateMaterialCosts(Craft craft, Map<String, BigDecimal> values) {
         BigDecimal costs = BigDecimal.ZERO;
-        for (CraftNode node : craft.getNodes()) {
-            if (Boolean.TRUE.equals(node.getIsSalePoint())) continue;
-            if (node.getItemPrice() == null) continue;
 
-            BigDecimal val = (values != null && values.get(node.getVariable()) != null)
+        // Собираем ID всех узлов, у которых есть входящие связи (они не являются базовым сырьем)
+        List<Long> intermediateNodeIds = craft.getEdges().stream()
+                .map(CraftEdge::getToNodeId)
+                .collect(Collectors.toList());
+
+        for (CraftNode node : craft.getNodes()) {
+            // Пропускаем узел продажи
+            if (Boolean.TRUE.equals(node.getIsSalePoint())) continue;
+            // Пропускаем промежуточные узлы (у них есть входящие связи)
+            if (intermediateNodeIds.contains(node.getId())) continue;
+
+            // Количество сырья для 1 крафта (из исходящего ребра)
+            int qtyPerCraft = 1;
+            for (CraftEdge edge : craft.getEdges()) {
+                if (edge.getFromNodeId().equals(node.getId())) {
+                    qtyPerCraft = edge.getQuantity() != null ? edge.getQuantity() : 1;
+                    break;
+                }
+            }
+
+            // Цена за штуку: приоритет у введенного значения, если оно > 0
+            BigDecimal inputPrice = (values != null && values.get(node.getVariable()) != null)
                     ? values.get(node.getVariable())
                     : BigDecimal.ZERO;
-            costs = costs.add(node.getItemPrice().multiply(val));
+            BigDecimal formulaPrice = node.getItemPrice() != null ? node.getItemPrice() : BigDecimal.ZERO;
+
+            // Если пользователь ввел цену (>0) — берем её, иначе из формулы
+            BigDecimal pricePerUnit = inputPrice.compareTo(BigDecimal.ZERO) > 0 ? inputPrice : formulaPrice;
+
+            // Стоимость = Цена за шт * количество шт на 1 крафт
+            costs = costs.add(pricePerUnit.multiply(BigDecimal.valueOf(qtyPerCraft)));
         }
         return costs;
     }
@@ -165,17 +259,28 @@ public class DealService {
     }
 
     private BigDecimal calculateProfit(String expression, Map<String, BigDecimal> values) {
-        if (expression == null || values == null) return BigDecimal.ZERO;
+        if (expression == null || values == null || values.isEmpty()) return BigDecimal.ZERO;
+
         String cleanExpr = expression.split("=")[0].trim();
         String replaced = cleanExpr;
-        for (Map.Entry<String, BigDecimal> entry : values.entrySet()) {
-            replaced = replaced.replaceAll("\\b" + entry.getKey() + "\\b", entry.getValue().toString());
+
+        // Сортируем переменные по длине (сначала длинные SALE_PRICE_LOT, потом A, B)
+        List<String> keys = values.keySet().stream()
+                .sorted(Comparator.comparingInt(String::length).reversed())
+                .collect(Collectors.toList());
+
+        for (String key : keys) {
+            BigDecimal val = values.get(key);
+            if (val == null) val = BigDecimal.ZERO;
+            replaced = replaced.replace(key, val.toString());
         }
-        replaced = replaced.replace("×", "*").replace("÷", "/").replace("−", "-").replace("—", "-");
+
+        replaced = replaced.replace("×", "*").replace("÷", "/").replace("−", "-").replace("—", "-").replace(",", ".");
+
         try {
             return BigDecimal.valueOf(eval(replaced)).setScale(2, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Ошибка в формуле: " + e.getMessage());
+            throw new IllegalArgumentException("Ошибка в формуле '" + replaced + "': " + e.getMessage());
         }
     }
 
