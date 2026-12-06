@@ -22,6 +22,9 @@
         <java.version>17</java.version>
         <lombok.version>1.18.46</lombok.version>
         <jjwt.version>0.12.5</jjwt.version>
+        <!-- Версии для совместимости с Java 26 -->
+        <mockito.version>5.23.0</mockito.version>
+        <byte-buddy.version>1.17.8</byte-buddy.version>
     </properties>
 
     <dependencies>
@@ -86,6 +89,37 @@
             <scope>runtime</scope>
             <optional>true</optional>
         </dependency>
+
+        <!-- ==================== ТЕСТЫ ==================== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Явные версии Mockito и Byte Buddy для Java 26 -->
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <version>${mockito.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-junit-jupiter</artifactId>
+            <version>${mockito.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy</artifactId>
+            <version>${byte-buddy.version}</version>
+        </dependency>
     </dependencies>
 
     <build>
@@ -104,13 +138,7 @@
                 </configuration>
             </plugin>
 
-            <!--
-                ЯВНАЯ настройка компилятора — гарантирует,
-                что Maven подхватит Lombok как annotation processor.
-                Без этого блока Spring Boot parent НЕ добавляет Lombok
-                в processor path, и все @Data/@Getter/@Setter/@Builder
-                не генерируют методы → 100 ошибок "cannot find symbol".
-            -->
+            <!-- Настройка компилятора для Lombok -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
@@ -125,6 +153,28 @@
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
+            </plugin>
+
+            <!-- JaCoCo: отчет о покрытии тестами -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.12</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
